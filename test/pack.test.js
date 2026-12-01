@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { deflateSync } from 'node:zlib';
 import { decodeList, encodeList } from '../src/code.js';
 import { initialState, openSaved, readState, saveDraft, tripList, trips, writeState } from '../src/lists.js';
 
@@ -64,4 +65,15 @@ test('malformed and corrupted codes are rejected', async () => {
   await assert.rejects(decodeList('P1.aGVsbG8'));
   const code = await encodeList(tripList('kids'));
   await assert.rejects(decodeList(code.slice(0, -6)));
+});
+
+test('snapshots at the byte limit round-trip, but oversized snapshots are rejected', async () => {
+  const name = 'x'.repeat(256 * 1024 - JSON.stringify(['', []]).length);
+  const list = { name, items: [] };
+  assert.deepEqual(await decodeList(await encodeList(list)), list);
+
+  const oversized = name + 'x';
+  const compressed = deflateSync(JSON.stringify([oversized, []])).toString('base64url');
+  await assert.rejects(decodeList('P1.' + compressed), /snapshot is too large/);
+  await assert.rejects(encodeList({ ...list, name: oversized }), /snapshot is too large/);
 });

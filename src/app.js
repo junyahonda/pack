@@ -266,8 +266,10 @@ makeCode.addEventListener('click', async () => {
     shareMessage.textContent = '';
     sharePanel.hidden = false;
     listMessage.textContent = 'Code ready. Copy it or share the link.';
-  } catch {
-    listMessage.textContent = 'Could not make a code. Try a recent version of Chrome.';
+  } catch (error) {
+    listMessage.textContent = error instanceof RangeError
+      ? 'This list is too large to share as one code.'
+      : 'Could not make a code. Try a recent version of Chrome.';
   } finally {
     makeCode.disabled = false;
   }
