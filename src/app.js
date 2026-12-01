@@ -1,0 +1,330 @@
+import { decodeList, encodeList } from './code.js';
+import { initialState, openSaved, readState, saveDraft, tripList, trips, writeState } from './lists.js';
+
+const $ = id => document.getElementById(id);
+const listName = $('list-name');
+const items = $('items');
+const newItem = $('new-item');
+const listMessage = $('list-message');
+const sharePanel = $('share-panel');
+const shareCode = $('share-code');
+const shareLink = $('share-link');
+const shareMessage = $('share-message');
+const importCode = $('import-code');
+const importMessage = $('import-message');
+const storageMessage = $('storage-message');
+const makeCode = $('make-code');
+let state;
+let editing = null;
+let draftVersion = 0;
+
+try {
+  state = readState(localStorage);
+} catch {
+  state = initialState();
+  showStorageError();
+}
+
+function showStorageError() {
+  storageMessage.textContent = 'Could not access saved lists on this device. You can still save a copy as a code.';
+  storageMessage.hidden = false;
+}
+
+function persist(next = state) {
+  try {
+    writeState(localStorage, next);
+    storageMessage.hidden = true;
+    return true;
+  } catch {
+    showStorageError();
+    return false;
+  }
+}
+
+function button(label, className, onClick) {
+  const element = document.createElement('button');
+  element.type = 'button';
+  element.className = className;
+  element.textContent = label;
+  element.addEventListener('click', onClick);
+  return element;
+}
+
+function iconButton(label, icon, onClick) {
+  const element = button('', 'icon-button', onClick);
+  element.setAttribute('aria-label', label);
+  element.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>`;
+  return element;
+}
+
+const tripButtons = Object.entries(trips).map(([key, { label }]) => {
+  const element = button(label, 'trip-button', () => {
+    switchList({ draft: tripList(key), trip: key, activeId: null });
+    listMessage.textContent = `${label} checklist loaded.`;
+  });
+  element.insertAdjacentHTML('afterbegin', `<svg class="icon" aria-hidden="true"><use href="#${key}"/></svg>`);
+  $('trip-options').append(element);
+  return [key, element];
+});
+
+function renderSaved() {
+  const savedLists = $('saved-lists');
+  $('saved-count').textContent = state.saved.length;
+  savedLists.replaceChildren();
+  if (state.saved.length === 0) {
+    savedLists.textContent = 'No saved lists yet. Use “Save list” to keep one here.';
+    return;
+  }
+
+  for (const list of state.saved) {
+    const row = document.createElement('div');
+    row.className = 'saved-row';
+    const open = button(list.name, 'saved-open', () => {
+      const next = { ...state };
+      openSaved(next, list);
+      switchList(next);
+      $('saved-panel').open = false;
+      listName.focus();
+      listMessage.textContent = `Opened “${list.name}”.`;
+    });
+    const remove = iconButton(`Delete saved list: ${list.name}`, 'trash', () => {
+      if (!confirm(`Delete “${list.name}” from saved lists?`)) return;
+      const next = {
+        ...state,
+        saved: state.saved.filter(saved => saved.id !== list.id),
+        activeId: state.activeId === list.id ? null : state.activeId,
+      };
+      if (!persist(next)) return;
+      state = next;
+      renderSaved();
+      $('saved-panel').querySelector('summary').focus();
+    });
+    row.append(open, remove);
+    savedLists.append(row);
+  }
+}
+
+function renderProgress() {
+  const total = state.draft.items.length;
+  const packed = state.draft.items.filter(item => item.checked).length;
+  $('packing-count').textContent = `${packed} of ${total} packed`;
+  $('packing-progress').max = total || 1;
+  $('packing-progress').value = packed;
+  $('empty-list').hidden = total > 0;
+}
+
+function renderEditor(row, item, index) {
+  const form = document.createElement('form');
+  form.className = 'item-editor form-row';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.required = true;
+  input.value = item.text;
+  input.setAttribute('aria-label', 'Edit item name');
+  const save = document.createElement('button');
+  save.className = 'primary';
+  save.type = 'submit';
+  save.textContent = 'Save';
+  const cancel = button('Cancel', 'secondary', () => finishEdit(index));
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    item.text = text;
+    draftChanged();
+    finishEdit(index);
+  });
+  form.addEventListener('keydown', event => {
+    if (event.key === 'Escape') finishEdit(index);
+  });
+  form.append(input, save, cancel);
+  row.append(form);
+}
+
+function finishEdit(index) {
+  editing = null;
+  renderItems();
+  items.children[index]?.querySelector('.icon-button').focus();
+}
+
+function renderItems() {
+  items.replaceChildren();
+  state.draft.items.forEach((item, index) => {
+    const row = document.createElement('li');
+    if (editing === index) renderEditor(row, item, index);
+    else {
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = item.checked;
+      checkbox.addEventListener('change', () => {
+        item.checked = checkbox.checked;
+        draftChanged();
+        renderProgress();
+      });
+      const text = document.createElement('span');
+      text.textContent = item.text;
+      label.append(checkbox, text);
+      const edit = iconButton(`Edit item: ${item.text}`, 'pencil', () => {
+        editing = index;
+        renderItems();
+        const input = items.children[index].querySelector('input');
+        input.focus();
+        input.select();
+      });
+      const remove = iconButton(`Delete item: ${item.text}`, 'trash', () => {
+        state.draft.items.splice(index, 1);
+        editing = null;
+        draftChanged();
+        renderItems();
+        const next = items.children[Math.min(index, items.children.length - 1)];
+        (next?.querySelector('input') ?? newItem).focus();
+      });
+      row.append(label, edit, remove);
+    }
+    items.append(row);
+  });
+  renderProgress();
+}
+
+function renderList() {
+  editing = null;
+  listName.value = state.draft.name;
+  for (const [trip, element] of tripButtons) {
+    element.setAttribute('aria-pressed', String(state.trip === trip));
+  }
+  renderItems();
+}
+
+function draftChanged() {
+  draftVersion++;
+  listMessage.textContent = '';
+  shareMessage.textContent = '';
+  $('code-stale').hidden = sharePanel.hidden;
+  persist();
+}
+
+function switchList(next) {
+  state = { ...state, ...next };
+  draftChanged();
+  sharePanel.hidden = true;
+  $('code-stale').hidden = true;
+  newItem.value = '';
+  renderList();
+}
+
+listName.addEventListener('input', () => {
+  state.draft.name = listName.value;
+  draftChanged();
+});
+
+$('add-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const text = newItem.value.trim();
+  if (!text) return;
+  state.draft.items.push({ text, checked: false });
+  newItem.value = '';
+  editing = null;
+  draftChanged();
+  renderItems();
+  newItem.focus();
+});
+
+$('save-list').addEventListener('click', () => {
+  const next = structuredClone(state);
+  saveDraft(next);
+  if (!persist(next)) {
+    listMessage.textContent = 'Could not save this list on this device.';
+    return;
+  }
+  state.saved = next.saved;
+  state.activeId = next.activeId;
+  if (state.draft.name !== next.draft.name) {
+    state.draft.name = next.draft.name;
+    listName.value = state.draft.name;
+  }
+  renderSaved();
+  listMessage.textContent = `Saved “${state.draft.name}” on this device.`;
+});
+
+function shareUrl(code) {
+  const url = new URL(location.href);
+  url.hash = code;
+  return url.href;
+}
+
+makeCode.addEventListener('click', async () => {
+  const version = draftVersion;
+  makeCode.disabled = true;
+  try {
+    const name = state.draft.name.trim() || 'Packing list';
+    const code = await encodeList({ ...state.draft, name });
+    if (version !== draftVersion) return;
+    shareCode.value = code;
+    shareLink.href = shareUrl(code);
+    $('code-stale').hidden = true;
+    shareMessage.textContent = '';
+    sharePanel.hidden = false;
+    listMessage.textContent = 'Code ready. Copy it or share the link.';
+  } catch {
+    listMessage.textContent = 'Could not make a code. Try a recent version of Chrome.';
+  } finally {
+    makeCode.disabled = false;
+  }
+});
+
+async function copy(value, isLink) {
+  try {
+    await navigator.clipboard.writeText(value);
+    shareMessage.textContent = isLink ? 'Share link copied.' : 'Code copied.';
+  } catch {
+    if (isLink) {
+      shareMessage.textContent = 'Could not copy. Press and hold the share link to copy it.';
+    } else {
+      shareCode.focus();
+      shareCode.select();
+      shareMessage.textContent = 'Could not copy automatically. Copy the selected code.';
+    }
+  }
+}
+
+$('copy-code').addEventListener('click', () => copy(shareCode.value, false));
+$('copy-link').addEventListener('click', () => copy(shareLink.href, true));
+
+async function loadCode(value) {
+  try {
+    const draft = await decodeList(value);
+    switchList({ draft, trip: null, activeId: null });
+    listMessage.textContent = 'Snapshot loaded. Use “Save list” to keep it in Saved lists.';
+    return true;
+  } catch {
+    $('import-panel').open = true;
+    importMessage.textContent = 'That code didn’t work. Paste the full packing code or share link and try again.';
+    return false;
+  }
+}
+
+$('import-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  importMessage.textContent = '';
+  if (await loadCode(importCode.value)) {
+    importCode.value = '';
+    $('import-panel').open = false;
+    listName.focus();
+  }
+});
+
+renderSaved();
+renderList();
+
+async function loadShareLink() {
+  const hash = location.hash;
+  if (hash && await loadCode(hash) && location.hash === hash) {
+    const url = new URL(location.href);
+    url.hash = '';
+    history.replaceState(null, '', url);
+  }
+}
+
+window.addEventListener('hashchange', loadShareLink);
+await loadShareLink();

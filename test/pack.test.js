@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { decodeList, encodeList } from '../src/code.js';
+import { initialState, openSaved, readState, saveDraft, tripList, trips, writeState } from '../src/lists.js';
+
+test('the five trip types have independent, ready-to-use checklists', () => {
+  assert.deepEqual(Object.keys(trips), ['beach', 'ski', 'business', 'weekend', 'kids']);
+  for (const type of Object.keys(trips)) {
+    const list = tripList(type);
+    assert.ok(list.name && list.items.length > 0);
+    assert.ok(list.items.every(item => item.text && !item.checked));
+    list.items[0].checked = true;
+    assert.equal(tripList(type).items[0].checked, false);
+  }
+});
+
+test('saved local lists keep their own items and update when saved again', () => {
+  const data = new Map();
+  const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  const state = readState(storage);
+  assert.deepEqual(state, initialState());
+  state.draft.name = ' Summer ';
+  state.draft.items[0].checked = true;
+  saveDraft(state);
+  assert.equal(state.draft.name, 'Summer');
+  state.draft.items[0].checked = false;
+  writeState(storage, state);
+  const reloaded = readState(storage);
+  assert.equal(reloaded.draft.items[0].checked, false);
+  openSaved(reloaded, reloaded.saved[0]);
+  assert.equal(reloaded.draft.items[0].checked, true);
+  reloaded.draft.items[0].text = 'Sandals';
+  assert.notEqual(reloaded.saved[0].items[0].text, 'Sandals');
+  saveDraft(reloaded);
+  assert.equal(reloaded.saved.length, 1);
+  assert.equal(reloaded.saved[0].items[0].text, 'Sandals');
+});
+
+test('codes and links round-trip the name, Unicode items, order and checked state', async () => {
+  const list = { name: '京都 🏖️', items: [
+    { text: 'Crème solaire', checked: true },
+    { text: '帽子', checked: false },
+  ] };
+  const code = await encodeList(list);
+  assert.match(code, /^P1\.[\w-]+$/);
+  assert.deepEqual(await decodeList(`  ${code}  `), list);
+  assert.deepEqual(await decodeList(`https://pack.junyahonda.com/#${code}`), list);
+  assert.deepEqual(await decodeList(await encodeList({ name: 'Empty', items: [] })), { name: 'Empty', items: [] });
+});
+
+test('an edit creates a new code without changing the previous snapshot', async () => {
+  const list = tripList('ski');
+  const code = await encodeList(list);
+  list.items[0].checked = true;
+  list.items.push({ text: 'Hand warmers', checked: false });
+  const updated = await encodeList(list);
+  assert.notEqual(updated, code);
+  assert.deepEqual(await decodeList(code), tripList('ski'));
+  assert.deepEqual(await decodeList(updated), list);
+});
+
+test('malformed and corrupted codes are rejected', async () => {
+  await assert.rejects(decodeList('not a code'));
+  await assert.rejects(decodeList('P1.aGVsbG8'));
+  const code = await encodeList(tripList('kids'));
+  await assert.rejects(decodeList(code.slice(0, -6)));
+});
