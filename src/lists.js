@@ -29,7 +29,7 @@ export function tripList(type) {
 }
 
 export function initialState() {
-  return { draft: tripList('weekend'), activeId: null, trip: 'weekend', saved: [] };
+  return { draft: tripList('weekend'), activeId: null, trip: 'weekend', saved: [], dirty: false };
 }
 
 function validList(list) {
@@ -44,8 +44,15 @@ export function readState(storage) {
   if (!state || !validList(state.draft) || !Array.isArray(state.saved) ||
       !state.saved.every(list => validList(list) && typeof list.id === 'string') ||
       (state.activeId !== null && !state.saved.some(list => list.id === state.activeId)) ||
-      (state.trip !== null && !Object.hasOwn(trips, state.trip))) {
+      (state.trip !== null && !Object.hasOwn(trips, state.trip)) ||
+      (Object.hasOwn(state, 'dirty') && typeof state.dirty !== 'boolean')) {
     throw new Error('Invalid saved lists');
+  }
+  if (!Object.hasOwn(state, 'dirty')) {
+    const baseline = state.saved.find(list => list.id === state.activeId) ??
+      (state.trip === null ? null : tripList(state.trip));
+    state.dirty = !baseline || baseline.name !== state.draft.name ||
+      JSON.stringify(baseline.items) !== JSON.stringify(state.draft.items);
   }
   return state;
 }
@@ -77,6 +84,16 @@ export function saveDraft(state) {
   else state.saved[index] = saved;
   state.activeId = id;
   state.draft.name = draft.name;
+  state.dirty = false;
+}
+
+export function keepDraft(outgoing, incoming) {
+  const name = outgoing.draft.name.trim() || 'Packing list';
+  saveDraft({
+    activeId: null,
+    draft: { ...outgoing.draft, name: `${name} (draft)` },
+    saved: incoming.saved,
+  });
 }
 
 export function openSaved(state, list) {
@@ -84,4 +101,5 @@ export function openSaved(state, list) {
   state.draft = structuredClone(draft);
   state.activeId = id;
   state.trip = null;
+  state.dirty = false;
 }

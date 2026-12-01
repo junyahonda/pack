@@ -1,5 +1,5 @@
 import { decodeList, encodeList } from './code.js';
-import { initialState, openSaved, persistState, readState, saveDraft, storageKey, tripList, trips, withLatestSaved } from './lists.js';
+import { initialState, keepDraft, openSaved, persistState, readState, saveDraft, storageKey, tripList, trips, withLatestSaved } from './lists.js';
 
 const $ = id => document.getElementById(id);
 const listName = $('list-name');
@@ -74,8 +74,7 @@ function iconButton(label, icon, onClick) {
 
 const tripButtons = Object.entries(trips).map(([key, { label }]) => {
   const element = button(label, 'trip-button', () => {
-    switchList({ draft: tripList(key), trip: key, activeId: null });
-    listMessage.textContent = `${label} checklist loaded.`;
+    switchList({ draft: tripList(key), trip: key, activeId: null }, `${label} checklist loaded.`);
   });
   element.insertAdjacentHTML('afterbegin', `<svg class="icon" aria-hidden="true"><use href="#${key}"/></svg>`);
   $('trip-options').append(element);
@@ -97,10 +96,9 @@ function renderSaved() {
     const open = button(list.name, 'saved-open', () => {
       const next = { ...state };
       openSaved(next, list);
-      switchList(next);
+      if (!switchList(next, `Opened “${list.name}”.`)) return;
       $('saved-panel').open = false;
       listName.focus();
-      listMessage.textContent = `Opened “${list.name}”.`;
     });
     const remove = iconButton(`Delete saved list: ${list.name}`, 'trash', () => {
       if (!confirm(`Delete “${list.name}” from saved lists?`)) return;
@@ -208,6 +206,7 @@ function renderList() {
 }
 
 function draftChanged() {
+  state.dirty = true;
   draftVersion++;
   listMessage.textContent = '';
   shareMessage.textContent = '';
@@ -215,13 +214,26 @@ function draftChanged() {
   persist();
 }
 
-function switchList(next) {
-  state = { ...state, ...next };
-  draftChanged();
+function switchList(next, message) {
+  const outgoing = state;
+  const incoming = { ...state, ...next, dirty: false };
+  if (outgoing.dirty) {
+    if (!persist(incoming, current => keepDraft(outgoing, current))) {
+      listMessage.textContent = 'Could not keep your edits on this device. Your current list is still open.';
+      return false;
+    }
+    message += ' Previous edits kept as a draft in Saved lists.';
+  } else if (!persist(incoming)) {
+    state = incoming;
+  }
+  draftVersion++;
+  listMessage.textContent = message;
+  shareMessage.textContent = '';
   sharePanel.hidden = true;
   $('code-stale').hidden = true;
   newItem.value = '';
   renderList();
+  return true;
 }
 
 listName.addEventListener('input', () => {
@@ -297,16 +309,15 @@ $('copy-code').addEventListener('click', () => copy(shareCode.value, false));
 $('copy-link').addEventListener('click', () => copy(shareLink.href, true));
 
 async function loadCode(value) {
+  let draft;
   try {
-    const draft = await decodeList(value);
-    switchList({ draft, trip: null, activeId: null });
-    listMessage.textContent = 'Snapshot loaded. Use “Save list” to keep it in Saved lists.';
-    return true;
+    draft = await decodeList(value);
   } catch {
     $('import-panel').open = true;
     importMessage.textContent = 'That code didn’t work. Paste the full packing code or share link and try again.';
     return false;
   }
+  return switchList({ draft, trip: null, activeId: null }, 'Snapshot loaded. Use “Save list” to keep it in Saved lists.');
 }
 
 $('import-form').addEventListener('submit', async event => {

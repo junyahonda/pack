@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { decodeList, encodeList } from '../src/code.js';
-import { initialState, openSaved, persistState, readState, saveDraft, tripList, trips, writeState } from '../src/lists.js';
+import { initialState, keepDraft, openSaved, persistState, readState, saveDraft, tripList, trips, writeState } from '../src/lists.js';
 
 test('the five trip types have independent, ready-to-use checklists', () => {
   assert.deepEqual(Object.keys(trips), ['beach', 'ski', 'business', 'weekend', 'kids']);
@@ -58,6 +58,33 @@ test('a stale tab does not overwrite saved-list changes when it edits or saves',
   persistState(storage, oldSaved);
   assert.deepEqual(readState(storage).saved.map(list => list.name), ['New tab']);
   assert.equal(readState(storage).activeId, null);
+});
+
+test('keeping unsaved edits creates a draft copy without changing the original saved list', () => {
+  const data = new Map();
+  const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  const original = persistState(storage, initialState(), saveDraft);
+  original.draft.items[0].checked = true;
+  original.dirty = true;
+  const incoming = { ...initialState(), draft: tripList('ski'), trip: 'ski' };
+  persistState(storage, incoming, next => keepDraft(original, next));
+  const reloaded = readState(storage);
+
+  assert.equal(reloaded.dirty, false);
+  assert.deepEqual(reloaded.draft, tripList('ski'));
+  assert.deepEqual(reloaded.saved.map(list => list.name), ['Weekend trip (draft)', 'Weekend trip']);
+  assert.equal(reloaded.saved[0].items[0].checked, true);
+  assert.equal(reloaded.saved[1].id, original.activeId);
+  assert.equal(reloaded.saved[1].items[0].checked, false);
+});
+
+test('older stored drafts infer whether they have edits', () => {
+  const legacy = initialState();
+  delete legacy.dirty;
+  const storage = { getItem: () => JSON.stringify(legacy) };
+  assert.equal(readState(storage).dirty, false);
+  legacy.draft.items[0].checked = true;
+  assert.equal(readState(storage).dirty, true);
 });
 
 test('codes and links round-trip the name, Unicode items, order and checked state', async () => {
