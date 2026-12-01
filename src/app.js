@@ -1,5 +1,5 @@
 import { decodeList, encodeList } from './code.js';
-import { initialState, openSaved, readState, saveDraft, tripList, trips, writeState } from './lists.js';
+import { initialState, openSaved, persistState, readState, saveDraft, storageKey, tripList, trips, withLatestSaved } from './lists.js';
 
 const $ = id => document.getElementById(id);
 const listName = $('list-name');
@@ -30,9 +30,15 @@ function showStorageError() {
   storageMessage.hidden = false;
 }
 
-function persist(next = state) {
+function updateState(next) {
+  const savedChanged = JSON.stringify(next.saved) !== JSON.stringify(state.saved);
+  state = next;
+  if (savedChanged) renderSaved();
+}
+
+function persist(next = state, updateSaved) {
   try {
-    writeState(localStorage, next);
+    updateState(persistState(localStorage, next, updateSaved));
     storageMessage.hidden = true;
     return true;
   } catch {
@@ -40,6 +46,15 @@ function persist(next = state) {
     return false;
   }
 }
+
+window.addEventListener('storage', event => {
+  if (event.storageArea !== localStorage || (event.key !== storageKey && event.key !== null)) return;
+  try {
+    updateState(withLatestSaved(localStorage, state));
+  } catch {
+    showStorageError();
+  }
+});
 
 function button(label, className, onClick) {
   const element = document.createElement('button');
@@ -89,14 +104,10 @@ function renderSaved() {
     });
     const remove = iconButton(`Delete saved list: ${list.name}`, 'trash', () => {
       if (!confirm(`Delete “${list.name}” from saved lists?`)) return;
-      const next = {
-        ...state,
-        saved: state.saved.filter(saved => saved.id !== list.id),
-        activeId: state.activeId === list.id ? null : state.activeId,
-      };
-      if (!persist(next)) return;
-      state = next;
-      renderSaved();
+      if (!persist(state, next => {
+        next.saved = next.saved.filter(saved => saved.id !== list.id);
+        if (next.activeId === list.id) next.activeId = null;
+      })) return;
       $('saved-panel').querySelector('summary').focus();
     });
     row.append(open, remove);
@@ -231,19 +242,11 @@ $('add-form').addEventListener('submit', event => {
 });
 
 $('save-list').addEventListener('click', () => {
-  const next = structuredClone(state);
-  saveDraft(next);
-  if (!persist(next)) {
+  if (!persist({ ...state, draft: { ...state.draft } }, saveDraft)) {
     listMessage.textContent = 'Could not save this list on this device.';
     return;
   }
-  state.saved = next.saved;
-  state.activeId = next.activeId;
-  if (state.draft.name !== next.draft.name) {
-    state.draft.name = next.draft.name;
-    listName.value = state.draft.name;
-  }
-  renderSaved();
+  listName.value = state.draft.name;
   listMessage.textContent = `Saved “${state.draft.name}” on this device.`;
 });
 

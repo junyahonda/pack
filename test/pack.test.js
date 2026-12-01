@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { decodeList, encodeList } from '../src/code.js';
-import { initialState, openSaved, readState, saveDraft, tripList, trips, writeState } from '../src/lists.js';
+import { initialState, openSaved, persistState, readState, saveDraft, tripList, trips, writeState } from '../src/lists.js';
 
 test('the five trip types have independent, ready-to-use checklists', () => {
   assert.deepEqual(Object.keys(trips), ['beach', 'ski', 'business', 'weekend', 'kids']);
@@ -35,6 +35,29 @@ test('saved local lists keep their own items and update when saved again', () =>
   saveDraft(reloaded);
   assert.equal(reloaded.saved.length, 1);
   assert.equal(reloaded.saved[0].items[0].text, 'Sandals');
+});
+
+test('a stale tab does not overwrite saved-list changes when it edits or saves', () => {
+  const data = new Map();
+  const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  const oldTab = readState(storage);
+  const newTab = readState(storage);
+  newTab.draft.name = 'New tab';
+  persistState(storage, newTab, saveDraft);
+
+  oldTab.draft.name = 'Old tab';
+  persistState(storage, oldTab);
+  assert.deepEqual(readState(storage).saved.map(list => list.name), ['New tab']);
+  const oldSaved = persistState(storage, oldTab, saveDraft);
+  assert.deepEqual(readState(storage).saved.map(list => list.name), ['Old tab', 'New tab']);
+
+  persistState(storage, readState(storage), draft => {
+    draft.saved = draft.saved.filter(list => list.id !== oldSaved.activeId);
+    draft.activeId = null;
+  });
+  persistState(storage, oldSaved);
+  assert.deepEqual(readState(storage).saved.map(list => list.name), ['New tab']);
+  assert.equal(readState(storage).activeId, null);
 });
 
 test('codes and links round-trip the name, Unicode items, order and checked state', async () => {

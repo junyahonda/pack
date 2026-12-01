@@ -54,6 +54,19 @@ export function writeState(storage, state) {
   storage.setItem(storageKey, JSON.stringify(state));
 }
 
+export function withLatestSaved(storage, state) {
+  const { saved } = readState(storage);
+  const activeId = saved.some(list => list.id === state.activeId) ? state.activeId : null;
+  return { ...state, saved, activeId };
+}
+
+export function persistState(storage, state, updateSaved) {
+  const next = withLatestSaved(storage, state);
+  updateSaved?.(next);
+  writeState(storage, next);
+  return next;
+}
+
 export function saveDraft(state) {
   const draft = structuredClone(state.draft);
   draft.name = draft.name.trim() || 'Packing list';
