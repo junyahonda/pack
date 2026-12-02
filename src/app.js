@@ -1,11 +1,15 @@
 import { decodeList, encodeList } from './code.js';
 import { initialState, keepDraft, openSaved, persistState, readState, saveDraft, storageKey, tripList, trips, withLatestSaved } from './lists.js';
+import { panelHistory } from './panels.js';
 
 const $ = id => document.getElementById(id);
 const listName = $('list-name');
 const items = $('items');
 const newItem = $('new-item');
+const addMessage = $('add-message');
 const listMessage = $('list-message');
+const savedPanel = $('saved-panel');
+const importPanel = $('import-panel');
 const sharePanel = $('share-panel');
 const shareCode = $('share-code');
 const shareLink = $('share-link');
@@ -17,6 +21,24 @@ const makeCode = $('make-code');
 let state;
 let editing = null;
 let draftVersion = 0;
+
+const panels = panelHistory(history, open => {
+  savedPanel.open = open.includes('saved');
+  importPanel.open = open.includes('import');
+  sharePanel.hidden = !open.includes('share');
+});
+function syncPanels() {
+  if (!shareCode.value && history.state?.packPanels?.includes('share')) panels.set('share', false);
+  else panels.sync();
+}
+
+window.addEventListener('popstate', syncPanels);
+for (const [id, panel] of [['saved', savedPanel], ['import', importPanel]]) {
+  panel.querySelector('summary').addEventListener('click', event => {
+    event.preventDefault();
+    panels.set(id, !panel.open);
+  });
+}
 
 try {
   state = readState(localStorage);
@@ -97,7 +119,7 @@ function renderSaved() {
       const next = { ...state };
       openSaved(next, list);
       if (!switchList(next, `Opened “${list.name}”.`)) return;
-      $('saved-panel').open = false;
+      panels.set('saved', false);
       listName.focus();
     });
     const remove = iconButton(`Delete saved list: ${list.name}`, 'trash', () => {
@@ -229,9 +251,12 @@ function switchList(next, message) {
   draftVersion++;
   listMessage.textContent = message;
   shareMessage.textContent = '';
-  sharePanel.hidden = true;
+  panels.set('share', false);
+  shareCode.value = '';
+  shareLink.removeAttribute('href');
   $('code-stale').hidden = true;
   newItem.value = '';
+  clearAddError();
   renderList();
   return true;
 }
@@ -241,16 +266,29 @@ listName.addEventListener('input', () => {
   draftChanged();
 });
 
+function clearAddError() {
+  addMessage.textContent = '';
+  newItem.removeAttribute('aria-invalid');
+}
+
+newItem.addEventListener('input', clearAddError);
+
 $('add-form').addEventListener('submit', event => {
   event.preventDefault();
   const text = newItem.value.trim();
-  if (!text) return;
+  if (!text) {
+    newItem.setAttribute('aria-invalid', 'true');
+    addMessage.textContent = 'Enter a name for the item.';
+    return;
+  }
   state.draft.items.push({ text, checked: false });
   newItem.value = '';
+  clearAddError();
   editing = null;
   draftChanged();
   renderItems();
-  newItem.focus();
+  newItem.focus({ preventScroll: true });
+  requestAnimationFrame(() => newItem.scrollIntoView({ block: 'nearest' }));
 });
 
 $('save-list').addEventListener('click', () => {
@@ -279,7 +317,7 @@ makeCode.addEventListener('click', async () => {
     shareLink.href = shareUrl(code);
     $('code-stale').hidden = true;
     shareMessage.textContent = '';
-    sharePanel.hidden = false;
+    panels.set('share', true);
     listMessage.textContent = 'Code ready. Copy it or share the link.';
   } catch (error) {
     listMessage.textContent = error instanceof RangeError
@@ -313,7 +351,7 @@ async function loadCode(value) {
   try {
     draft = await decodeList(value);
   } catch {
-    $('import-panel').open = true;
+    panels.set('import', true);
     importMessage.textContent = 'That code didn’t work. Paste the full packing code or share link and try again.';
     return false;
   }
@@ -325,22 +363,28 @@ $('import-form').addEventListener('submit', async event => {
   importMessage.textContent = '';
   if (await loadCode(importCode.value)) {
     importCode.value = '';
-    $('import-panel').open = false;
+    panels.set('import', false);
     listName.focus();
   }
 });
 
 renderSaved();
 renderList();
+syncPanels();
 
 async function loadShareLink() {
   const hash = location.hash;
-  if (hash && await loadCode(hash) && location.hash === hash) {
-    const url = new URL(location.href);
-    url.hash = '';
-    history.replaceState(null, '', url);
-  }
+  if (!hash) return;
+  const url = new URL(location.href);
+  url.hash = '';
+  history.replaceState(history.state, '', url);
+  await loadCode(hash);
 }
 
 window.addEventListener('hashchange', loadShareLink);
 await loadShareLink();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), { updateViaCache: 'none' })
+    .catch(error => console.warn('Could not enable offline access', error));
+}
