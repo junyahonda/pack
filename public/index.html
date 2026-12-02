@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f6ee">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f7f6ee" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#132219" media="(prefers-color-scheme: dark)">
   <meta name="description" content="A packing checklist for your next trip. Customize it, save it on your phone, or take it to another device with a code.">
   <title>Pack — Less forgetting, more going</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./src/style.css">
   <script type="module" src="./src/app.js"></script>
 </head>
@@ -82,10 +84,13 @@
         </div>
         <ul id="items" class="items"></ul>
         <p id="empty-list" class="empty-list" hidden>No items yet. Add one below.</p>
-        <form id="add-form" class="add-form form-row">
-          <input id="new-item" type="text" aria-label="New item" placeholder="Add a packing item…" required autocomplete="off">
-          <button class="primary" type="submit"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Add</button>
-        </form>
+        <div class="add-area">
+          <form id="add-form" class="form-row">
+            <input id="new-item" type="text" aria-label="New item" aria-describedby="add-message" placeholder="Add a packing item…" required autocomplete="off">
+            <button class="primary" type="submit"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg> Add</button>
+          </form>
+          <p id="add-message" class="feedback add-message" role="status"></p>
+        </div>
         <section class="save-area" aria-label="Save your list">
           <div class="save-buttons">
             <button id="save-list" class="primary" type="button"><svg class="icon" aria-hidden="true"><use href="#folder"/></svg> Save list</button>
